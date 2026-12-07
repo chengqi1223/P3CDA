@@ -1,63 +1,86 @@
-(*Source code for P3CDA*)
+(* P3CDA, Sections V-B to V-E and VI-B.
+   The model uses one issuing DEA and a two-leaf Merkle tree with single
+   pseudonym login. Timestamp and expiry fields are authenticated; numeric
+   clock checks, record lifecycle, batch login, revocation, and pseudonym
+   updates are outside this model. *)
 
-(*defination*)
+free c: channel.
+free cp: channel [private].
 
-(*----- channel ----*)
-free c: channel.  (*public channel *)
-free cp:channel[private].(*secure channel*)
-(*----- type ----*)
 type point.
 type API.
 
-const G:point.
-table acc(bitstring).
-table dev(bitstring,point,bitstring).
+const G: point.
+const G1: point.
+const EIDi: bitstring.
+const GIDj: bitstring.
+const first_node: bitstring.
+free IDi: bitstring [private].
 
-free IDi:bitstring[private].    (*ID of Drone i*)
-free IDj:bitstring.
-free pid1:bitstring.    (*PID1 of Drone i*)
-free pid2:bitstring.    (*PID2 of Drone i*)
-free SK_ij:bitstring[private].
-free SK_ji:bitstring[private].
+(* Hash inputs are represented by their typed field encodings. *)
+fun hash_seed(bitstring, bitstring): bitstring.
+fun hash_name_point(bitstring, point): bitstring.
+fun hash_leaf(bitstring, point, bitstring): bitstring.
+fun hash_identity(bitstring, point, point): bitstring.
+fun hash_login_mask(point, bitstring): bitstring.
+fun hash_path_mask(bitstring, point, bitstring): bitstring.
+fun hash_h1(bitstring, point, bitstring, API, bitstring, bitstring,
+            bitstring, point, bitstring, bitstring, point): bitstring.
+fun hash_h2(bitstring, point, bitstring, point): bitstring.
+fun hash_h3(point, bitstring, point, bitstring, bitstring, point,
+            bitstring, bitstring, bitstring): bitstring.
+fun hash_h4(point, point, point, bitstring, point, point): bitstring.
+fun hash_element(bitstring, point, bitstring, bitstring): bitstring.
+fun hash_token_mask(point): bitstring.
+fun derive_key(point, point, point, point, bitstring, bitstring): bitstring.
+fun xor(bitstring, bitstring): bitstring.
+reduc forall a: bitstring, b: bitstring; unmask(xor(a,b),b) = a.
+fun mul(bitstring, point): point.
+fun add(point, point): point.
+fun encode(point): bitstring.
+reduc forall p: point; decode(encode(p)) = p.
+equation forall x: bitstring, y: bitstring;
+    mul(x,mul(y,G)) = mul(y,mul(x,G)).
 
-(*Functions*)
-fun hash(bitstring):bitstring.
-fun xor(bitstring,bitstring):bitstring.
-reduc forall a:bitstring, b:bitstring; i_xor(xor(a,b),b)=a.
-fun change(point):bitstring.
-reduc forall aa:point; ichange(change(aa))=aa.
-fun joint_1(point,bitstring):bitstring.
-reduc forall a:point, b:bitstring; i_joint_1(joint_1(a,b))=(a,b).
-fun joint_2(bitstring,bitstring):bitstring.
-reduc forall a:bitstring, b:bitstring; i_joint_2(joint_2(a,b))=(a,b).
-fun Merkle_gen(bitstring,API,bitstring,API):bitstring.
-reduc forall L1:bitstring, api1:API, L2:bitstring, api2:API; Merkle_ver(L1,api1,Merkle_gen(L1,api1,L2,api2))=true.
-fun reverse_API(API,bitstring,bitstring):API.
-reduc forall api:API, ra:bitstring, root:bitstring; recover_API(reverse_API(api,ra,root),ra,root)=api.
-fun eccadd(point,point):point.
-fun eccmuti(bitstring,point):point.
-fun schonnr_sign(bitstring,bitstring,bitstring):bitstring.
-reduc forall sk:bitstring, h:bitstring, ra:bitstring; schonnr_veri(eccmuti(schonnr_sign(sk,h,ra),G),eccadd(eccmuti(sk,G),eccmuti(h,eccmuti(ra,G))))=true.
-fun Gw(bitstring,bitstring,bitstring):bitstring.
-fun Gsk(bitstring,bitstring,bitstring):bitstring.
-reduc forall ra:bitstring,IDi:bitstring,rda:bitstring,skda:bitstring; 
-CheckPK(eccmuti(Gsk(ra,hash((IDi,eccadd(eccmuti(ra,G),eccmuti(rda,G)))),Gw(hash((IDi,eccadd(eccmuti(ra,G),eccmuti(rda,G)))),rda,skda)),G),eccadd(eccmuti(ra,G),eccmuti(rda,G)),hash((IDi,eccadd(eccmuti(ra,G),eccmuti(rda,G)))),eccmuti(skda,G))=true.
-reduc forall ra:bitstring,IDi:bitstring,rda:bitstring,skda:bitstring,root:bitstring; 
-CheckPK_1(eccmuti(Gsk(ra,hash((IDi,eccadd(eccmuti(ra,G),eccmuti(rda,G)),root)),Gw(hash((IDi,eccadd(eccmuti(ra,G),eccmuti(rda,G)),root)),rda,skda)),G),eccadd(eccmuti(ra,G),eccmuti(rda,G)),hash((IDi,eccadd(eccmuti(ra,G),eccmuti(rda,G)),root)),eccmuti(skda,G))=true.
+(* The partial key and its combination with the registrant's scalar. *)
+fun partial_key(bitstring, bitstring, bitstring): bitstring.
+fun identity_key(bitstring, bitstring, bitstring): bitstring.
+reduc forall ri: bitstring, h: bitstring, rTA: bitstring, skTA: bitstring;
+    valid_key(mul(identity_key(ri,h,partial_key(h,rTA,skTA)),G),
+              add(mul(ri,G),mul(rTA,G)),h,mul(skTA,G)) = true.
 
-(*Equations*)
+(* A two-leaf proof carries the sibling of the first leaf. *)
+fun path(bitstring): API [data].
+fun opening(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring): bitstring.
+reduc forall l1: bitstring, l2: bitstring, tp: bitstring,
+             rroot: bitstring, k: bitstring, skTA: bitstring;
+    recover_root(l1,l2,tp,opening(l1,l2,tp,rroot,k,skTA),mul(k,G),mul(skTA,G))
+        = mul(rroot,G).
 
-(*Equations*)
-(*equation for ECDH*)
-equation forall m:bitstring, n:bitstring; eccmuti(m,eccmuti(n,G))=eccmuti(n,eccmuti(m,G)).
+(* IDL checks Rs + h1 PKi, with PKi reconstructed from Pi and the TA key. *)
+fun idl_sign(bitstring, bitstring, bitstring): bitstring.
+reduc forall ri: bitstring, hi: bitstring, rTA: bitstring, skTA: bitstring,
+             h1: bitstring, rs: bitstring;
+    valid_idl(idl_sign(identity_key(ri,hi,partial_key(hi,rTA,skTA)),h1,rs),
+              mul(rs,G),h1,add(mul(ri,G),mul(rTA,G)),hi,mul(skTA,G)) = true.
 
-(*Events*)
+(* CDA checks PPKk + h3 RA. *)
+fun cda_sign(bitstring, bitstring, bitstring): bitstring.
+reduc forall psk: bitstring, h3: bitstring, ra: bitstring;
+    valid_cda(cda_sign(psk,h3,ra),mul(psk,G),h3,mul(ra,G)) = true.
+
+(* Symbolic membership equation for the single issuer's accumulator. *)
+fun witness(bitstring, bitstring, point): point.
+reduc forall y: bitstring, x: bitstring, acc: point;
+    valid_witness(witness(y,x,acc),x,acc,mul(y,G1)) = true.
+
+table registrations(bitstring,point,bitstring,bitstring,point).
+
 event begin_rigi_di(bitstring).
 event end_rigi_di(bitstring).
-event begin_rigi_DA(bitstring).
-event end_rigi_DA(bitstring).
 event begin_login_di(bitstring).
 event end_login_di(bitstring).
+(* ETA is the DEA in the event labels used in Figure 6. *)
 event begin_login_ETA(bitstring).
 event end_login_ETA(bitstring).
 event begin_auth_di(bitstring).
@@ -65,115 +88,138 @@ event end_auth_di(bitstring).
 event begin_auth_GCSj(bitstring).
 event end_auth_GCSj(bitstring).
 
-(*Attack Model*)
 query attacker(IDi).
-query attacker(SK_ij).
-query attacker(SK_ji).
-query x:bitstring; inj-event(end_rigi_di(x)) ==> inj-event(begin_rigi_di(x)).
-query x:bitstring; inj-event(end_login_di(x)) ==> inj-event(begin_login_di(x)).
-query x:bitstring; event(end_login_ETA(x)) ==> event(begin_login_ETA(x)).
-query x:bitstring; inj-event(end_auth_di(x)) ==> inj-event(begin_auth_di(x)).
-query x:bitstring; event(end_auth_GCSj(x)) ==> event(begin_auth_GCSj(x)).
+query secret SK_ij.
+query secret SK_ji.
+query x: bitstring; inj-event(end_rigi_di(x)) ==> inj-event(begin_rigi_di(x)).
+query x: bitstring; inj-event(end_login_di(x)) ==> inj-event(begin_login_di(x)).
+query x: bitstring; event(end_login_ETA(x)) ==> event(begin_login_ETA(x)).
+query x: bitstring; inj-event(end_auth_di(x)) ==> inj-event(begin_auth_di(x)).
+query x: bitstring; event(end_auth_GCSj(x)) ==> event(begin_auth_GCSj(x)).
 
-(*Process Drone i*)
-let Drone_i(PKDA: point, PKETA: point) =
-new ri:bitstring;
-new psk1:bitstring;
-new psk2:bitstring;
-let Ri = eccmuti(ri,G) in 
-let ppk1 = eccmuti(psk1,G) in
-let ppk2 = eccmuti(psk2,G) in
-let L1 = hash((pid1,ppk1)) in
-let L2 = hash((pid2,ppk2)) in
-new api1:API;
-new api2:API;
-let rooti = Merkle_gen(L1,api1,L2,api2) in
-out(cp,(IDi,Ri,rooti));
-in(cp,(Pi:point,w:bitstring));
-let hiX = hash((IDi,Pi,rooti)) in
-let ski = Gsk(ri,hiX,w) in
-let PKi = eccmuti(ski,G) in
-if CheckPK_1(PKi,Pi,hiX,PKDA) then
-event end_rigi_di(IDi);
-out(cp,(IDi,PKi,rooti));
-event begin_login_ETA(pid1);
-new rs:bitstring;
-let S1 = xor(joint_1(Pi,IDi),hash((eccmuti(psk1,PKETA),pid1))) in
-let S2 = xor(rs,hash((Pi,S1))) in
-let api_x = reverse_API(api1,rs,rooti) in 
-let sig1 = schonnr_sign(ski,hash((pid1,ppk1,api_x,S1,S2,api1)),psk1) in
-out(c,(pid1,ppk1,api_x,S1,S2,sig1));
-in(c,(V:bitstring,h2:bitstring));
-if h2 = hash((V,IDi,rs)) then
-event end_login_di(pid1);
-event begin_auth_GCSj(IDj);
-new rA:bitstring;
-let RA = eccmuti(rA,G) in 
-let h2 = hash((RA,pid1,ppk1,V,IDj)) in
-let sig2 = schonnr_sign(psk1,h2,rA) in
-out(c,(RA,pid1,ppk1,V,sig2));
-in(c,(RB:point,PKj:point,Pj:point,h5:bitstring));
-if CheckPK(PKj,Pj,hash((IDj,Pj)),PKDA) then
-let Kij = eccadd(eccmuti(psk1,RB),eccmuti(rA,PKj)) in
-if h5 = hash((RB,PKj,Pj,Kij)) then
-event end_auth_di(pid1);
-let SK_ij = hash((Kij,RA,RB)).
+let Drone_i(PKTA: point, PKDEA: point) =
+    new ri: bitstring;
+    new pid1: bitstring;
+    new pid2: bitstring;
+    new z1: bitstring;
+    new z2: bitstring;
+    new tk1: bitstring;
+    new tk2: bitstring;
+    new TP: bitstring;
+    new rs: bitstring;
+    new T1: bitstring;
+    new rA: bitstring;
+    new T3: bitstring;
+    let Ri = mul(ri,G) in
+    let psk1 = hash_seed(pid1,z1) in
+    let ppk1 = mul(psk1,G) in
+    let ppk2 = mul(hash_seed(pid2,z2),G) in
+    let LR1 = hash_leaf(pid1,ppk1,tk1) in
+    let LR2 = hash_leaf(pid2,ppk2,tk2) in
+    out(cp,(IDi,Ri,LR1,LR2,TP));
+    in(cp,(Pi: point,w: bitstring,r: bitstring,K: point,hroot: point));
+    let hi = hash_identity(IDi,Pi,hroot) in
+    let ski = identity_key(ri,hi,w) in
+    if valid_key(mul(ski,G),Pi,hi,PKTA) then
+    event end_rigi_di((IDi,Ri,Pi,hroot));
 
-(*Process GCS j*)
-let GCS_j(ski: bitstring, Pj:point, PKj: point, PKETA: point) =
-in(c,(RA:point,pid1:bitstring,ppk1:point,V:bitstring,sig2:bitstring));
-event begin_auth_di(pid1);
-let h2X = hash((RA,pid1,ppk1,V,IDj)) in
-if schonnr_veri(eccmuti(sig2,G),eccadd(ppk1,eccmuti(h2X,RA))) then
-let xiX = hash((pid1,ppk1,V)) in
-get acc(=xiX) in
-new rB:bitstring;
-let RB = eccmuti(rB,G) in
-let Kji = eccadd(eccmuti(rB,ppk1),eccmuti(ski,RA)) in
-let h5 = hash((RB,PKj,Pj,Kji)) in
-let SK_ji = hash((Kji,RA,RB)) in
-event end_auth_GCSj(IDj);
-out(c,(RB,PKj,Pj,h5)).
+    let Rs = mul(rs,G) in
+    let S1 = xor((IDi,Pi),hash_name_point(pid1,mul(psk1,PKDEA))) in
+    let S2 = xor(encode(Rs),hash_login_mask(Pi,S1)) in
+    let masked_path = path(xor(LR2,hash_path_mask(S2,Rs,first_node))) in
+    let h1 = hash_h1(pid1,ppk1,tk1,masked_path,S1,S2,r,K,TP,T1,Rs) in
+    let sigma1 = idl_sign(ski,h1,rs) in
+    event begin_login_ETA(h1);
+    out(c,(pid1,ppk1,tk1,masked_path,S1,S2,T1,sigma1));
+    in(c,((V: bitstring,wi: point),T2: bitstring,h2: bitstring));
+    let TK = (V,wi) in
+    if h2 = hash_h2(V,wi,T2,Rs) then
+    event end_login_di((Rs,TK,T2));
 
-(*Process DA*)
-let DA(skDA: bitstring) = 
-in(cp,(IDi:bitstring,Ri:point,rooti:bitstring));
-event begin_rigi_di(IDi);
-new rDA:bitstring;
-let Pi = eccadd(Ri,eccmuti(rDA,G)) in
-let hi = hash((IDi,Pi,rooti)) in
-let w = Gw(hi,rDA,skDA) in
-out(cp,(Pi,w)).
+    let RA = mul(rA,G) in
+    let h3 = hash_h3(RA,pid1,ppk1,tk1,V,wi,EIDi,T3,GIDj) in
+    let sigma2 = cda_sign(psk1,h3,rA) in
+    event begin_auth_GCSj(h3);
+    out(c,(RA,pid1,ppk1,tk1,TK,EIDi,T3,sigma2));
+    in(c,(RB: point,PKj: point,Pj: point,T4: bitstring,h4: bitstring));
+    if valid_key(PKj,Pj,hash_name_point(GIDj,Pj),PKTA) then
+    let K1 = mul(psk1,RB) in
+    let K2 = mul(rA,PKj) in
+    if h4 = hash_h4(RB,PKj,Pj,T4,K1,K2) then
+    let SK_ij = derive_key(K1,K2,RA,RB,T3,T4) in
+    event end_auth_di((RA,RB,SK_ij)).
 
-(*Process ETA*)
-let ETA_1(PKDA: point, skETA: bitstring) =
-in(cp,(IDi:bitstring,PKi:point,rooti:bitstring));
-insert dev(IDi,PKi,rooti);
-in(c,(pid1:bitstring,ppk1:point,api_x:API,S1:bitstring,S2:bitstring,sig1:bitstring));
-event begin_login_di(pid1);
-let (PiX:point,IDiX:bitstring) = i_joint_1(i_xor(S1,hash((eccmuti(skETA,ppk1),pid1)))) in
-get dev(=IDiX,PKiX,rootiX) in
-if CheckPK_1(PKiX,PiX,hash((IDiX,PiX,rootiX)),PKDA) then
-let rsX = i_xor(S2,hash((PiX,S1))) in
-let apiX = recover_API(api_x,rsX,rootiX) in
-if Merkle_ver(hash((pid1,ppk1)),apiX,rootiX) then
-if schonnr_veri(eccmuti(sig1,G),eccadd(PKiX,eccmuti(hash((pid1,ppk1,api_x,S1,S2,apiX)),ppk1))) then
-let V = xor(IDiX,hash(change(eccadd(eccmuti(skETA,PKDA),eccmuti(hash((pid1,ppk1)),G))))) in
-let xi = hash((pid1,ppk1,V)) in
-let h2 = hash((V,IDiX,rsX)) in
-insert acc(xi);
-event end_login_ETA(pid1);
-out(c,(V,h2)).
+let GCS_j(skj: bitstring, Pj: point, PKj: point, Y: point, Acc: point) =
+    new rB: bitstring;
+    new T4: bitstring;
+    in(c,(RA: point,pid: bitstring,ppk: point,tk: bitstring,
+          (V: bitstring,wi: point),=EIDi,T3: bitstring,sigma2: bitstring));
+    let h3 = hash_h3(RA,pid,ppk,tk,V,wi,EIDi,T3,GIDj) in
+    if valid_cda(sigma2,ppk,h3,RA) then
+    let x = hash_element(pid,ppk,tk,V) in
+    if valid_witness(wi,x,Acc,Y) then
+    event end_auth_GCSj(h3);
+    let RB = mul(rB,G) in
+    let K1 = mul(rB,ppk) in
+    let K2 = mul(skj,RA) in
+    let h4 = hash_h4(RB,PKj,Pj,T4,K1,K2) in
+    let SK_ji = derive_key(K1,K2,RA,RB,T3,T4) in
+    event begin_auth_di((RA,RB,SK_ji));
+    out(c,(RB,PKj,Pj,T4,h4)).
 
-(*main process*)
+let TA(skTA: bitstring) =
+    new rroot: bitstring;
+    new k: bitstring;
+    new rTA: bitstring;
+    in(cp,(id: bitstring,Ri: point,LR1: bitstring,LR2: bitstring,TP: bitstring));
+    let hroot = mul(rroot,G) in
+    let K = mul(k,G) in
+    let r = opening(LR1,LR2,TP,rroot,k,skTA) in
+    let Pi = add(Ri,mul(rTA,G)) in
+    let hi = hash_identity(id,Pi,hroot) in
+    let w = partial_key(hi,rTA,skTA) in
+    insert registrations(id,Pi,TP,r,K);
+    event begin_rigi_di((id,Ri,Pi,hroot));
+    out(cp,(Pi,w,r,K,hroot)).
+
+let DEA(PKTA: point, skDEA: bitstring, y: bitstring, Acc: point) =
+    new T2: bitstring;
+    in(c,(pid: bitstring,ppk: point,tk: bitstring,
+          masked_path: API,S1: bitstring,S2: bitstring,T1: bitstring,sigma1: bitstring));
+    let (id: bitstring,Pi: point) = unmask(S1,hash_name_point(pid,mul(skDEA,ppk))) in
+    get registrations(=id,=Pi,TP,r,K) in
+    let Rs = decode(unmask(S2,hash_login_mask(Pi,S1))) in
+    let path(masked_sibling) = masked_path in
+    let LR1 = hash_leaf(pid,ppk,tk) in
+    let LR2 = unmask(masked_sibling,hash_path_mask(S2,Rs,first_node)) in
+    let hroot = recover_root(LR1,LR2,TP,r,K,PKTA) in
+    let hi = hash_identity(id,Pi,hroot) in
+    let h1 = hash_h1(pid,ppk,tk,masked_path,S1,S2,r,K,TP,T1,Rs) in
+    if valid_idl(sigma1,Rs,h1,Pi,hi,PKTA) then
+    event end_login_ETA(h1);
+    let V = xor(id,hash_token_mask(add(mul(skDEA,PKTA),mul(hash_name_point(pid,ppk),G)))) in
+    let x = hash_element(pid,ppk,tk,V) in
+    let wi = witness(y,x,Acc) in
+    let TK = (V,wi) in
+    let h2 = hash_h2(V,wi,T2,Rs) in
+    event begin_login_di((Rs,TK,T2));
+    out(c,(TK,T2,h2)).
+
 process
-new skDA:bitstring;
-let PKDA = eccmuti(skDA,G) in
-new skETA:bitstring;
-let PKETA = eccmuti(skETA,G) in
-new rj:bitstring;
-new rDA1:bitstring;
-let Pj = eccadd(eccmuti(rj,G),eccmuti(rDA1,G)) in
-let skj = Gsk(rj,hash((IDj,Pj)),Gw(hash((IDj,Pj)),rDA1,skDA)) in
-let PKj = eccmuti(skj,G) in
-(!Drone_i(PKDA,PKETA))|(!GCS_j(skj,Pj,PKj,PKETA))|(!DA(skDA))|(!ETA_1(PKDA,skETA))
+    new skTA: bitstring;
+    let PKTA = mul(skTA,G) in
+    new skDEA: bitstring;
+    let PKDEA = mul(skDEA,G) in
+    new y: bitstring;
+    new u: bitstring;
+    let Y = mul(y,G1) in
+    let Acc = mul(u,G1) in
+    (* The GCS starts with a key from the root-free registration procedure. *)
+    new rj: bitstring;
+    new rTAj: bitstring;
+    let Pj = add(mul(rj,G),mul(rTAj,G)) in
+    let hj = hash_name_point(GIDj,Pj) in
+    let skj = identity_key(rj,hj,partial_key(hj,rTAj,skTA)) in
+    let PKj = mul(skj,G) in
+    out(c,(PKTA,EIDi,PKDEA,Y,Acc,GIDj));
+    (!Drone_i(PKTA,PKDEA) | !GCS_j(skj,Pj,PKj,Y,Acc) | !TA(skTA) | !DEA(PKTA,skDEA,y,Acc))

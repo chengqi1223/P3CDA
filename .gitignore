@@ -1,0 +1,7 @@
+/results/
+__pycache__/
+*.py[cod]
+*.log
+*.before_debug
+public.params
+drone_runtime_raw.csv
